@@ -1,4 +1,8 @@
-"""Generate storm-level train, validation, and test sample lists."""
+"""Generate storm-level train, validation, and test sample lists.
+
+train_samples.csv is the class-balanced training set. train_all_samples.csv
+keeps every training candidate before balancing for class-weighted training.
+"""
 
 from importlib import import_module
 
@@ -15,7 +19,7 @@ CLASS_1_HOURS = 24
 SEED = 42
 MAX_TRAIN_NEGATIVES_PER_STORM = 4
 COLUMNS = [
-    "sid", "season", "basin", "label", "prediction_time", "et_time",
+    "sample_id", "sid", "season", "basin", "label", "prediction_time", "et_time",
     "history_start_time", "history_end_time", "split",
 ]
 
@@ -122,6 +126,8 @@ if __name__ == "__main__":
         label[lead <= HORIZON] = 2
         label[lead <= pd.Timedelta(hours=CLASS_1_HOURS)] = 1
         candidates.append(pd.DataFrame({
+            # One sample per storm and forecast time, e.g. 2005236N23285_2005082812.
+            "sample_id": sid + "_" + predictions.strftime("%Y%m%d%H"),
             "sid": sid, "season": season, "basin": storm["basin"], "label": label,
             "prediction_time": predictions, "et_time": et_time,
             "history_start_time": predictions - HISTORY, "history_end_time": predictions,
@@ -132,6 +138,8 @@ if __name__ == "__main__":
                else pd.DataFrame(columns=COLUMNS + ["negative_source"]))
     train = samples["split"].eq("train")
     positive = samples["label"].ne(0)
+    # Keep the full training pool before balancing for class-weighted training.
+    train_all = samples[train].sort_values(["season", "sid", "prediction_time"])
     # Match the training Class 0 count to Class 1 and keep every validation/test candidate.
     target = int((train & samples["label"].eq(1)).sum())
     negatives = sample_training_negatives(samples[train & ~positive], target)
@@ -139,6 +147,10 @@ if __name__ == "__main__":
     samples = samples.sort_values(["season", "sid", "prediction_time"])
 
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    path = OUTPUT_DIR / "train_all_samples.csv"
+    train_all[COLUMNS].to_csv(path, index=False, date_format="%Y-%m-%d %H:%M:%S")
+    print(f"Saved {path}")
+    print(f"Unbalanced training classes:\n{train_all['label'].value_counts().sort_index().to_string()}")
     for split in SPLIT_END_SEASONS:
         path = OUTPUT_DIR / f"{split}_samples.csv"
         samples.loc[samples["split"].eq(split), COLUMNS].to_csv(
